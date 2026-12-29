@@ -1,0 +1,28 @@
+name: iPhantom
+options: {deploymentTarget: {iOS: "26.0"}}
+settings:
+  DEVELOPMENT_TEAM: ${IPHANTOM_TEAM}
+  CODE_SIGN_STYLE: Automatic
+  GENERATE_INFOPLIST_FILE: YES
+  SWIFT_VERSION: "5.0"
+  TARGETED_DEVICE_FAMILY: "1"
+targets:
+  Runner:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [runner]
+    settings: {PRODUCT_BUNDLE_IDENTIFIER: "${IPHANTOM_ID}.runner"}
+  Playground: # gesture test app, only needed by check.py
+    type: application
+    platform: iOS
+    sources: [playground]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: ${IPHANTOM_ID}.playground
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+schemes:
+  Runner:
+    build: {targets: {Runner: [test]}}
+    test: {targets: [Runner]}
+  Playground:
+    build: {targets: {Playground: all}}

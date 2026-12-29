@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""iphantom: control a real iPhone over USB. Works in whatever app is in front.
+x/y are phone points, the same numbers `see` prints.
+
+setup
+  doctor                          what is ready and what is missing
+  team <TEAM_ID>                  save the Apple team that signs the runner
+  up | down                       start | stop the runner on the phone
+look
+  see [bundle] [-a]               labelled things on screen with x,y,width,height (-a: no 60 line limit)
+  shot <file.png>                 screenshot
+  front                           bundle id of the app in front
+  size                            screen size in points
+  tree [bundle]                   raw accessibility tree
+touch
+  tap x y | dtap x y | press x y seconds
+  swipe up|down|left|right [y]    quick swipe across the middle, or at height y
+  slide x1 y1 x2 y2               slow drag that rests before letting go: sliders, video bars
+  drag x1 y1 x2 y2 hold speed [hold-after]
+  home                            leave the app with the bottom-edge swipe
+  launch <bundle> | type <text>   open an app | type into the focused field
+test app
+  playground [remove]             install and open the gesture test app, then run ./check.py"""
+import glob, json, os, plistlib, re, shutil, signal, socket, subprocess, sys, time
+
+ROOT = os.path.dirname(os.path.realpath(__file__))
+STATE = f"{ROOT}/.iphantom"
+PORT, MARKS = 8123, 8124
+
+
+def out(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True).stdout
+
+
+def send(line, timeout=40):
+    with socket.create_connection(("127.0.0.1", PORT), 5) as s:
+        s.settimeout(timeout)
+        s.sendall((line + "\n").encode())
+        o = b""
+        while d := s.recv(65536):
+            o += d
+    if not o:
+        raise ConnectionError("no reply")
+    return o.decode().strip()
+
+
+def size():
+    return [float(v) for v in send("ping").split()]
+
+
+def phones():
+    try:
+        return [d for d in json.loads(out("pymobiledevice3", "usbmux", "list", "--usb")) if d["DeviceClass"] == "iPhone"]
+    except (ValueError, FileNotFoundError):
+        return []
+
+
+def udid():
+    want = os.environ.get("IPHANTOM_UDID")
+    ids = [d["Identifier"] for d in phones()]
+    if want:
+        return want
+    if len(ids) != 1:
+        sys.exit("No iPhone on USB." if not ids else "Several iPhones on USB, set IPHANTOM_UDID to one of: " + ", ".join(ids))
+    return ids[0]
+
+
+def teams():
+    """Apple teams signed in to Xcode: {id: name}."""
+    try:
+        d = plistlib.loads(subprocess.run(["defaults", "export", "com.apple.dt.Xcode", "-"], capture_output=True).stdout)
+    except plistlib.InvalidFileException:
+        return {}
+    return {t["teamID"]: t.get("teamName", "?") for ts in d.get("IDEProvisioningTeamByIdentifier", {}).values() for t in ts}
+
+
+def team():
+    f = f"{STATE}/team"
+    if t := os.environ.get("IPHANTOM_TEAM") or (os.path.exists(f) and open(f).read().strip()):
+        return t
+    ts = teams()
+    return next(iter(ts)) if len(ts) == 1 else None
+
+
+def bundle():
+    return f"app.iphantom.{team().lower()}"  # bundle ids are global at Apple, so every team gets its own
+
+
+def xcode(action, scheme, **kw):
+    if not team():
+        sys.exit("Pick the Apple team that signs the runner: iphantom team <ID>   (iphantom doctor lists them)")
+    env = {**os.environ, "IPHANTOM_TEAM": team(), "IPHANTOM_ID": bundle()}
+    subprocess.run(["xcodegen", "generate", "-q"], cwd=ROOT, env=env, check=True)
+    cmd = ["xcodebuild", action, "-project", f"{ROOT}/iPhantom.xcodeproj", "-scheme", scheme, "-destination", f"id={udid()}",
+           "-derivedDataPath", f"{STATE}/build", "-allowProvisioningUpdates"]
+    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True, **kw)
+
+
+def doctor():
+    ok = True
+
+    def line(good, name, fix):
+        nonlocal ok
+        ok = ok and bool(good)
+        print(f"{'ok     ' if good else 'MISSING'} {name}" + ("" if good else f"\n        -> {fix}"))
+
+    line("Xcode" in out("xcodebuild", "-version") if shutil.which("xcodebuild") else False, "Xcode", "USER: install Xcode from the App Store, open it once")
+    for tool in ("xcodegen", "pymobiledevice3"):
+        line(shutil.which(tool), tool, "AGENT: run ./install.sh")
+    ts, t = teams(), team()
+    line(t, f"Apple team {t or ''}", "AGENT: ask the user which one, then `iphantom team <ID>`: " + ", ".join(f"{k} ({v})" for k, v in ts.items()) if ts
+         else "USER: Xcode > Settings > Accounts, sign in with an Apple ID (a free one works)")
+    ph = phones()
+    line(ph, "iPhone on USB", "USER: plug the iPhone in, unlock it, tap Trust")
+    if ph:
+        f = f"{STATE}/device.json"
+        out("xcrun", "devicectl", "device", "info", "details", "--device", udid(), "--json-output", f)
+        try:
+            mode = json.load(open(f))["result"]["deviceProperties"].get("developerModeStatus")
+        except (OSError, KeyError, ValueError):
+            mode = None
+        line(mode == "enabled", "Developer Mode", "USER: iPhone Settings > Privacy & Security > Developer Mode, turn on, restart")
+    try:
+        up = bool(size())
+    except OSError:
+        up = False
+    print("runner is up" if up else "runner is not running" + (", start it with `iphantom up`" if ok else ""))
+    sys.exit(0 if ok else 1)
+
+
+def down():
+    try:
+        send("quit", 5)
+    except OSError:
+        pass
+    for f in glob.glob(f"{STATE}/*.pid"):
+        try:
+            os.killpg(int(open(f).read()), signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+        os.remove(f)
+
+
+def up():
+    try:
+        size()
+        return print("already up")
+    except OSError:
+        down()
+
+    def keep(name, p):
+        open(f"{STATE}/{name}.pid", "w").write(str(p.pid))
+        return p
+
+    log = f"{STATE}/runner.log"
+    run = keep("runner", xcode("test", "Runner", stdout=open(log, "w")))
+    quiet = dict(stdin=subprocess.DEVNULL, stdout=open(f"{STATE}/usb.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
+    keep("usb", subprocess.Popen(["pymobiledevice3", "usbmux", "forward", str(PORT), str(PORT)], env={**os.environ, "PYMOBILEDEVICE3_UDID": udid()}, **quiet))
+    marks = f"{STATE}/touchmarks"
+    if not os.path.exists(marks) or os.path.getmtime(marks) < os.path.getmtime(f"{ROOT}/mac/touchmarks.swift"):
+        subprocess.run(["swiftc", "-O", f"{ROOT}/mac/touchmarks.swift", "-o", marks], check=True)
+    keep("marks", subprocess.Popen([marks], **quiet))
+    end = time.time() + 240  # the first build and install take the longest
+    while time.time() < end:
+        if run.poll() is not None:
+            break
+        try:
+            w, h = size()
+            return print(f"up, screen is {w:.0f} x {h:.0f} points")
+        except OSError:
+            time.sleep(1)
+    down()
+    text = open(log).read()
+    if re.search(r"not been explicitly trusted|Untrusted|invalid code signature", text):
+        sys.exit("USER: the iPhone does not trust the signing certificate yet. Settings > General > VPN & Device Management > "
+                 "your Apple ID > Trust. Then run `iphantom up` once more. Do not retry before that, every try shows a popup.")
+    errors = [l for l in text.splitlines() if "error:" in l.lower()]
+    sys.exit("\n".join(errors[:8] or text.splitlines()[-15:]) + f"\nfull log: {log}")
+
+
+def see(args):
+    every = "-a" in args
+    args = [a for a in args if a != "-a"]
+    rows = []
+    for l in send("tree " + (args[0] if args else "")).splitlines():
+        m = re.match(r"\s*→?(\w+), 0x\w+, (?:pid: \d+, )?\{\{([-\d.]+), ([-\d.]+)\}, \{([-\d.]+), ([-\d.]+)\}\}(.*(?:label|identifier|value): .*)", l)
+        if m:
+            row = f"{m[1]} {','.join(f'{float(v):.0f}' for v in m.groups()[1:5])}{m[6]}"[:200]
+            if row not in rows and float(m[4]) > 0:
+                rows.append(row)
+    print("\n".join(rows if every else rows[:60]) or "nothing labelled on screen")
+    if not every and len(rows) > 60:
+        print(f"... {len(rows) - 60} more, use see -a")
+
+
+def touch(cmd, a):
+    w, h = size()
+    if cmd == "swipe":
+        x, y = w / 2, float(a[1]) if len(a) > 1 else h / 2
+        lo, hi, l, r = h * 0.31, h * 0.74, w * 0.15, w * 0.85
+        cmd, a = "drag", {"up": (x, hi, x, lo), "down": (x, lo, x, hi), "left": (r, y, l, y), "right": (l, y, r, y)}[a[0]] + (0.05, 1200)
+    elif cmd == "slide":
+        cmd, a = "drag", [*a[:4], 0.2, 200, 0.3]
+    elif cmd == "home":
+        cmd, a = "drag", (w / 2, h - 0.1, w / 2, h * 0.43, 0.05, 1500)  # no hold: iOS ignores it, slower: app switcher
+    line = " ".join([cmd, *(f"{float(v):.1f}" if i < 4 else str(v) for i, v in enumerate(a))])
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.sendto(f"{w} {h} {line}".encode(), ("127.0.0.1", MARKS))
+    return send(line)
+
+
+def playground(remove):
+    app = f"{bundle()}.playground"
+    if remove:
+        return print(out("xcrun", "devicectl", "device", "uninstall", "app", "--device", udid(), app).strip())
+    log = f"{STATE}/playground.log"
+    if xcode("build", "Playground", stdout=open(log, "w")).wait():
+        sys.exit(f"build failed, see {log}")
+    subprocess.run(["xcrun", "devicectl", "device", "install", "app", "--device", udid(), f"{STATE}/build/Build/Products/Debug-iphoneos/Playground.app"],
+                   check=True, stdout=subprocess.DEVNULL)
+    print(send(f"launch {app}"))
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help", "help"):
+        return print(__doc__)
+    os.makedirs(STATE, exist_ok=True)
+    cmd, a = a[0], a[1:]
+    need = {"tap": 2, "dtap": 2, "press": 3, "swipe": 1, "slide": 4, "drag": 6, "launch": 1, "type": 1, "shot": 1, "team": 1}.get(cmd, 0)
+    if len(a) < need:
+        sys.exit(f"{cmd} needs {need} value(s), see iphantom help")
+    if cmd == "doctor": doctor()
+    elif cmd == "team": print(a[0], file=open(f"{STATE}/team", "w"))
+    elif cmd == "up": up()
+    elif cmd == "down": down()
+    elif cmd == "see": see(a)
+    elif cmd == "size": print(send("ping"))
+    elif cmd == "shot":
+        subprocess.run(["pymobiledevice3", "developer", "dvt", "screenshot", "--udid", udid(), a[0]], check=True, stderr=subprocess.DEVNULL)
+        print(a[0])
+    elif cmd == "playground": playground(a[:1] == ["remove"])
+    elif cmd in ("tap", "dtap", "press", "swipe", "slide", "drag", "home"): print(touch(cmd, a))
+    elif cmd in ("front", "tree", "launch", "type"): print(send(" ".join([cmd, *a])))
+    else: sys.exit(f"unknown command {cmd}, see iphantom help")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ConnectionError, socket.timeout):
+        sys.exit("The runner is not answering. Start it with `iphantom up` (or `iphantom down` first if it hangs).")
