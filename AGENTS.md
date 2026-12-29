@@ -16,6 +16,6 @@ How to drive the phone: [skills/iphantom/SKILL.md](skills/iphantom/SKILL.md).
 
 ## Changing the code
 
-`iphantom` is the Mac side, `runner/Driver.swift` the phone side, `mac/touchmarks.swift`
+`iphantom` is the Mac side, `runner/` the phone side (`Touch.m` plays the fingers), `mac/touchmarks.swift`
 the overlay. After a change to the runner: `iphantom down && iphantom up`, then
 `iphantom playground && ./check.py && iphantom playground remove`.

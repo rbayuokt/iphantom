@@ -1,7 +1,7 @@
 # iPhantom
 
-Your AI agent gets a finger on a real iPhone. It can tap, swipe, drag sliders, type and
-read the screen in any app, over a USB cable, with no jailbreak.
+Your AI agent gets a finger on a real iPhone. It can tap, swipe, pinch, drag
+sliders, type and read the screen in any app, over a USB cable, with no jailbreak.
 
 Paste this to your agent (Claude Code, Codex, or anything that can run a shell on your Mac):
 
@@ -50,19 +50,64 @@ Positions are in phone points, the same numbers `see` prints.
 | --- | --- |
 | `iphantom doctor` | Lists what is ready and what is missing |
 | `iphantom up` / `down` | Starts or stops the runner on the phone |
-| `iphantom front` | Bundle id of the app in front |
+| `iphantom front` / `apps` | Bundle id of the app in front, or of every installed app |
 | `iphantom see` | Labelled things on screen, with their positions |
 | `iphantom shot screen.png` | Screenshot |
-| `iphantom tap 187 400` | Tap. Also `dtap` and `press x y seconds` |
+| `iphantom wait "Done"` | Waits until the text is on screen |
+| `iphantom tap 187 400` or `tap "Continue"` | Tap a point or a label. `tap x y 2` is a double tap |
+| `iphantom press 187 400 1` | Long press, in seconds |
 | `iphantom swipe up` | Swipe `up`, `down`, `left` or `right` |
 | `iphantom slide 100 700 250 700` | Slow drag that rests before letting go, for sliders and video bars |
 | `iphantom drag x1 y1 x2 y2 hold speed` | Any other drag, speed in points per second |
-| `iphantom home` | Leaves the app |
-| `iphantom launch com.apple.Preferences` | Opens an app |
-| `iphantom type "hola"` | Types into the focused field |
+| `iphantom pinch 187 400 2` | Zooms in, `0.5` zooms out |
+| `iphantom rotate 187 400 45` | Turns two fingers |
+| `iphantom strokes ...` | Free paths with any number of fingers |
+| `iphantom scroll-to "Privacy"` | Scrolls up until the text is on screen |
+| `iphantom home` / `back` / `switcher` | Leaves the app, swipes from the left edge, opens the app switcher |
+| `iphantom launch com.apple.Preferences` | Opens an app. `close` quits it, `open` opens a link |
+| `iphantom type "hola"` / `key return` | Types into the focused field |
+| `iphantom turn left` / `volume up` | Turns the screen, presses a volume button |
+
+`tap`, `press` and `drag` also take a number of fingers, see `iphantom help`.
 
 `ok` means the touch was sent. Whether it did the right thing is only known by looking
 again, and the bundled skill tells agents to do that after every step.
+
+## Staying in one app
+
+Touches land on whatever is in front, and a touch that was sent can't be called back. For
+long runs, name the app first:
+
+```bash
+IPHANTOM_ONLY=com.example.app iphantom tap "Continue"
+```
+
+If another app is in front, iPhantom stops instead of touching it. Turn AssistiveTouch off
+for long runs too (Settings > Accessibility > Touch). Its button floats over every app, and
+one of my own test runs hit it and carried on in the wrong app.
+
+## MCP
+
+For agents that take tools instead of a shell, `iphantom mcp` is an MCP server on stdio
+with two tools: one runs any command above, one returns a screenshot.
+
+```bash
+claude mcp add iphantom -- iphantom mcp
+```
+
+## Drawing
+
+`examples/draw.py` turns a picture into finger strokes and paints it on the canvas in the
+Playground app, up to four fingers at a time. A cartoon Mona Lisa took 4,752 strokes and a
+bit over 4 minutes on the iPhone 11 Pro. Flat, cartoon-like pictures come out best.
+
+```bash
+iphantom playground
+iphantom tap Draw
+examples/draw.py picture.png --assistivetouch-off
+```
+
+`examples/mona_lisa.py` draws a simpler one that is written in code, no picture needed.
 
 ## Touch marks
 
@@ -80,6 +125,7 @@ iphantom               the command, Python with no packages
 runner/                XCUITest runner that stays open on the phone
 mac/                   touch marks over the QuickTime window
 playground/, check.py  test app and the gesture check that reads it
+examples/              drawing on the canvas
 skills/iphantom/       how agents should drive the phone
 ```
 
@@ -92,8 +138,8 @@ runner is up, so run `iphantom down` when you're done.
 
 ## Checking the gestures
 
-The Playground app has a slider, a video-style bar, a pager and a list that print their
-own values. `check.py` runs each gesture and compares what was asked with what moved.
+The Playground app has a slider, a video-style bar, a pager, a list and a zoom box that
+print their own values. `check.py` runs each gesture and compares what was asked with what moved.
 
 ```bash
 iphantom up
@@ -113,7 +159,8 @@ None of this exists yet:
 
 ## Limits
 
-- Pinch and other two-finger gestures aren't supported
+- Several fingers use private XCTest calls, so a new Xcode can break them
+- `tap "label"` taps the middle of the thing, even when something else covers it
 - Things without an accessibility label don't show in `see`, so the agent needs a screenshot
 - The phone shows "Automation Running" while the runner is up
 

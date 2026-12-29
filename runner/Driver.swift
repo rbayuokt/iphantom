@@ -7,10 +7,6 @@ final class Driver: XCTestCase {
 
   override func record(_ i: XCTIssue) { issue = i.compactDescription }
 
-  func at(_ x: Double, _ y: Double) -> XCUICoordinate {
-    board.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
-  }
-
   // bundle id of the open app; SpringBoard keeps a full-screen "card:<bundle>:sceneID:..." for it. Home Screen: springboard.
   func front() -> String {
     let t = board.debugDescription
@@ -19,22 +15,47 @@ final class Driver: XCTestCase {
     return String(t[r][c.upperBound...].dropLast())
   }
 
+  // Touches always go in as if the phone were upright, so points of an app lying on its side are turned first.
+  func upright(_ strokes: [[Double]]) -> [[NSNumber]] {
+    let side = XCUIDevice.shared.orientation
+    guard side.isLandscape else { return strokes as [[NSNumber]] }
+    let f = XCUIApplication(bundleIdentifier: front()).frame
+    guard f.width > f.height else { return strokes as [[NSNumber]] } // an app that stays upright
+    return strokes.map { s in
+      s.indices.map { i in
+        switch i % 3 {
+        case 0: return (i + 1 < s.count ? (side == .landscapeLeft ? f.height - s[i + 1] : s[i + 1]) : s[i]) as NSNumber
+        case 1: return (side == .landscapeLeft ? s[i - 1] : f.width - s[i - 1]) as NSNumber
+        default: return s[i] as NSNumber
+        }
+      }
+    }
+  }
+
   func run(_ line: String) -> String {
     let p = line.split(separator: " ", maxSplits: 1).map(String.init)
     let cmd = p.first ?? "", rest = p.count > 1 ? p[1] : ""
-    let n = rest.split(separator: " ").compactMap { Double($0) }
-    switch (cmd, n.count) {
-    case ("ping", _): return "\(board.frame.width) \(board.frame.height)"
-    case ("tap", 2): at(n[0], n[1]).tap()
-    case ("dtap", 2): at(n[0], n[1]).doubleTap()
-    case ("press", 3): at(n[0], n[1]).press(forDuration: n[2])
-    case ("drag", 6...7): // x1 y1 x2 y2 hold-before velocity(pt/s) [hold-after]
-      at(n[0], n[1]).press(forDuration: n[4], thenDragTo: at(n[2], n[3]),
-                           withVelocity: XCUIGestureVelocity(n[5]), thenHoldForDuration: n.count > 6 ? n[6] : 0)
-    case ("front", _): return front()
-    case ("launch", _): XCUIApplication(bundleIdentifier: rest).activate()
-    case ("type", _): XCUIApplication(bundleIdentifier: front()).typeText(rest)
-    case ("tree", _): return XCUIApplication(bundleIdentifier: rest.isEmpty ? front() : rest).debugDescription // no bundle: the open app
+    switch cmd {
+    case "ping": // the Home Screen's own frame stays upright when the open app turns
+      let f = (front() == "com.apple.springboard" ? board : XCUIApplication(bundleIdentifier: front())).frame
+      return "\(f.width) \(f.height)"
+    case "strokes": // x,y,seconds,x,y,seconds,... one stroke per word, they may overlap in time
+      let strokes = rest.split(separator: " ").map { $0.split(separator: ",").compactMap { Double($0) } }
+      return playStrokes(upright(strokes)) ?? "ok"
+    case "front": return front()
+    case "launch": XCUIApplication(bundleIdentifier: rest).activate()
+    case "type": XCUIApplication(bundleIdentifier: front()).typeText(rest)
+    case "key":
+      let keys: [String: XCUIKeyboardKey] = ["return": .return, "delete": .delete, "tab": .tab, "space": .space, "escape": .escape]
+      guard let k = keys[rest] else { return "keys: " + keys.keys.sorted().joined(separator: " ") }
+      XCUIApplication(bundleIdentifier: front()).typeText(k.rawValue)
+    case "volume": XCUIDevice.shared.press(rest == "up" ? .volumeUp : .volumeDown)
+    case "turn": XCUIDevice.shared.orientation = ["left": .landscapeLeft, "right": .landscapeRight][rest] ?? .portrait
+    case "close": XCUIApplication(bundleIdentifier: rest).terminate()
+    case "open":
+      guard let u = URL(string: rest) else { return "not a link" }
+      XCUIDevice.shared.system.open(u)
+    case "tree": return XCUIApplication(bundleIdentifier: rest.isEmpty ? front() : rest).debugDescription // no bundle: the open app
     default: return "unknown command"
     }
     return "ok"
@@ -57,9 +78,13 @@ final class Driver: XCTestCase {
       let c = accept(s, nil, nil)
       if c < 0 { continue }
       setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &yes, 4)
-      var buf = [UInt8](repeating: 0, count: 4096)
-      let r = read(c, &buf, buf.count)
-      let line = r > 0 ? String(decoding: buf[0..<r], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+      var buf = [UInt8](repeating: 0, count: 65536), got = [UInt8]()
+      while got.last != 10, got.count < 8_000_000 { // a command ends with a newline
+        let r = read(c, &buf, buf.count)
+        if r <= 0 { break }
+        got += buf[0..<r]
+      }
+      let line = String(decoding: got, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
       if line == "quit" { close(c); close(s); return }
       issue = nil
       var out = run(line)

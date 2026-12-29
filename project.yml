@@ -11,15 +11,16 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     sources: [runner]
-    settings: {PRODUCT_BUNDLE_IDENTIFIER: "${IPHANTOM_ID}.runner"}
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: ${IPHANTOM_ID}.runner
+      SWIFT_OBJC_BRIDGING_HEADER: runner/Touch.h
   Playground: # gesture test app, only needed by check.py
     type: application
     platform: iOS
     sources: [playground]
+    info: {path: .iphantom/Playground.plist, properties: {UILaunchScreen: {}, UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight], UIApplicationSceneManifest: {UIApplicationSupportsMultipleScenes: false}, CFBundleURLTypes: [{CFBundleURLSchemes: [iphantom-playground]}]}}
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: ${IPHANTOM_ID}.playground
-      INFOPLIST_KEY_UILaunchScreen_Generation: YES
-      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
 schemes:
   Runner:
     build: {targets: {Runner: [test]}}
