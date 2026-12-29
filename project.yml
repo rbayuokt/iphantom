@@ -24,6 +24,9 @@ targets:
 schemes:
   Runner:
     build: {targets: {Runner: [test]}}
-    test: {targets: [Runner]}
+    test: # Xcode films the screen during tests, and a test that never ends leaves the films on the phone as System Data
+      targets: [Runner]
+      captureScreenshotsAutomatically: false
+      preferredScreenCaptureFormat: screenshots
   Playground:
     build: {targets: {Playground: all}}

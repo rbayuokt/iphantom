@@ -160,6 +160,7 @@ def down():
         except (ProcessLookupError, PermissionError):
             pass
         os.remove(f)
+    shutil.rmtree(f"{STATE}/build/Logs", ignore_errors=True)  # xcodebuild keeps a result bundle of every run
 
 
 def up():

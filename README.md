@@ -169,6 +169,8 @@ None of this exists yet:
 - `tap "label"` taps the middle of the thing, even when something else covers it
 - Things without an accessibility label don't show in `see`, so the agent needs a screenshot
 - The phone shows "Automation Running" while the runner is up
+- Xcode films the screen during UI tests and leaves the films on the phone as System Data.
+  The runner turns that off. Keep it off in `project.yml`, a long session can fill gigabytes
 
 ---
 
