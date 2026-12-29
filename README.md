@@ -28,8 +28,7 @@ Swipe through the first five pages of my app and screenshot each one.
 
 ## Why I made this
 
-I check app builds on my own iPhone, and my agent could only tell me where to tap. I
-didn't want to be the finger.
+my agent could only tell me where to tap. I didn't want to be the finger.
 
 iPhone Mirroring isn't an option for me, and the touch support in pymobiledevice3 needs
 iOS 27 while my phone is on 26.2. XCUITest can already touch any app on a phone, so this
