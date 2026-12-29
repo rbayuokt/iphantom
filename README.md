@@ -3,6 +3,12 @@
 Your AI agent gets a finger on a real iPhone. It can tap, swipe, pinch, drag
 sliders, type and read the screen in any app, over a USB cable, with no jailbreak.
 
+<p align="center">
+  <img src="docs/demo.gif" alt="An iPhone 11 Pro on a desk while iPhantom paints the Mona Lisa on it, one finger stroke at a time" width="360" />
+</p>
+
+That is a real iPhone 11 Pro with nobody touching it, sped up from a bit over 4 minutes.
+
 Paste this to your agent (Claude Code, Codex, or anything that can run a shell on your Mac):
 
 ```text
